@@ -19,9 +19,10 @@ namespace Runner.Helpers;
 /// Caches are downloaded while the runtime is being cloned, applied right before the baseline build, and captured after a
 /// full baseline build (before a PR build modifies them). Larger caches are only re-uploaded once they become stale.
 /// <para>
-/// Caches are only used for baseline builds of unmodified dotnet/runtime main. Other branches and older commits may
-/// configure differently, may not support the caches, and may predate gen-buildsys.sh reconfiguring from scratch when
-/// the compiler changes.
+/// Caches are only used for baseline builds of dotnet/runtime main. Other branches and older commits may configure
+/// differently, may not support the caches, and may predate gen-buildsys.sh reconfiguring from scratch when the compiler
+/// changes. Baselines with other PRs merged in (dependsOn) use the caches, but don't publish their CMake configure state:
+/// unlike the content-keyed compiler caches, it could carry results of the merged-in changes over to unrelated jobs.
 /// </para>
 /// </summary>
 internal sealed class BuildCache
@@ -77,9 +78,10 @@ internal sealed class BuildCache
             baseRepo.Equals("dotnet/runtime", StringComparison.OrdinalIgnoreCase) &&
             _job.Metadata.GetValueOrDefault(nameof(JobBase.BaseBranch)) == "main" &&
             _job.BaseCommit is null &&
-            !_job.Metadata.ContainsKey("dependsOn") &&
             _job.Metadata.TryGetValue(MetadataKey, out containerSasUri);
     }
+
+    private bool HasMergedInChanges => _job.Metadata.ContainsKey("dependsOn");
 
     /// <summary>Starts downloading the caches in the background. Call once the working directory is final.</summary>
     public void StartRestore()
@@ -188,9 +190,9 @@ internal sealed class BuildCache
                 await CaptureAndUploadAsync(RoslynBlobName, RoslynDirectory, compressed: true);
             }
 
-            // The configure state is tiny, so it's always refreshed.
+            // The configure state is tiny, so it's always refreshed, unless the baseline isn't plain main.
             string cmakeArchive = Path.Combine(_root, "cmake-upload.tar.zst");
-            if (await CMakeCache.TryCreateArchiveAsync(_job, cmakeArchive))
+            if (!HasMergedInChanges && await CMakeCache.TryCreateArchiveAsync(_job, cmakeArchive))
             {
                 _job.PendingTasks.Enqueue(UploadAsync(CMakeBlobName, cmakeArchive));
             }
