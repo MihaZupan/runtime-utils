@@ -269,6 +269,11 @@ internal sealed class JitDiffJob : JobBase
 
         bool runPatches = !job.TryGetFlag("skipRuntimePatches");
 
+        if (branch == "main")
+        {
+            await CMakeCache.TryRestoreAsync(job);
+        }
+
         if (runPatches)
         {
             await RuntimePatches.ApplyPatchesAsync(job);
@@ -288,6 +293,12 @@ internal sealed class JitDiffJob : JobBase
                 }
 
                 await job.RunProcessAsync("cp", $"-r runtime/artifacts/bin/coreclr/linux.{Arch}.Checked/. clr-checked-{branch}", logPrefix: $"{branch} checked");
+            }
+
+            // Capture the configure state of a full baseline build before a PR build reconfigures the same directories.
+            if (branch == "main" && buildChecked && rebuildClr && rebuildLibs)
+            {
+                await CMakeCache.TrySaveAsync(job);
             }
 
             if (uploadArtifacts)
