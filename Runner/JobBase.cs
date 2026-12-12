@@ -25,6 +25,11 @@ public abstract class JobBase
     private readonly Stopwatch _lastLogEntry = new();
     private volatile bool _completed;
     private readonly List<(string, string)> _sharedEnvVars = [];
+    private static long s_processTrackingId;
+    private readonly ConcurrentDictionary<long, string> _activeProcesses = new();
+
+    /// <summary>Labels of the processes started through <see cref="RunProcessAsync"/> that are currently running.</summary>
+    public string[] GetActiveProcessLabels() => _activeProcesses.Values.ToArray();
 
     public HardwareInfo? HardwareInfo { get; private set; }
 
@@ -163,6 +168,9 @@ public abstract class JobBase
         Task channelReaderTask = Task.Run(() => ReadChannelAsync());
         Task systemUsageTask = Task.Run(() => StreamSystemHardwareInfoAsync());
 
+        var resourceUsage = new ResourceUsageRecorder(this);
+        resourceUsage.Start();
+
         _ = channelReaderTask.ContinueWith(_ => _jobCts.Cancel());
 
         try
@@ -186,6 +194,8 @@ public abstract class JobBase
             await RunJobCoreAsync();
 
             await WaitForPendingTasksAsync();
+
+            await UploadResourceUsageAsync(resourceUsage);
         }
         catch (Exception ex)
         {
@@ -200,6 +210,8 @@ public abstract class JobBase
                 }
             }
             catch { }
+
+            await UploadResourceUsageAsync(resourceUsage);
 
             await ErrorAsync(ex.ToString());
         }
@@ -229,6 +241,55 @@ public abstract class JobBase
             await task;
         }
     }
+
+    public const string ResourceUsageArtifactFileName = "ResourceUsage.json";
+
+    private bool _resourceUsageUploaded;
+
+    private async Task UploadResourceUsageAsync(ResourceUsageRecorder recorder)
+    {
+        if (_resourceUsageUploaded)
+        {
+            return;
+        }
+
+        _resourceUsageUploaded = true;
+
+        try
+        {
+            List<ResourceUsageRecorder.Sample> samples = await recorder.StopAsync();
+
+            if (!Live || samples.Count == 0)
+            {
+                return;
+            }
+
+            var report = new
+            {
+                Version = 1,
+                JobType = Metadata["JobType"],
+                ExternalId = Metadata["ExternalId"],
+                Os,
+                Architecture = Arch,
+                CpuCores = Environment.ProcessorCount,
+                recorder.MemoryTotalGB,
+                JobStartTime = StartTime,
+                SampleIntervalSeconds = ResourceUsageRecorder.SampleInterval.TotalSeconds,
+                Samples = samples.Select(s => s with { ElapsedSeconds = Math.Round((s.Timestamp - StartTime).TotalSeconds, 1) }),
+            };
+
+            await UploadTextArtifactAsync(ResourceUsageArtifactFileName, JsonSerializer.Serialize(report, s_resourceUsageJsonOptions));
+        }
+        catch (Exception ex)
+        {
+            await LogAsync($"Failed to upload resource usage: {ex.Message}");
+        }
+    }
+
+    private static readonly JsonSerializerOptions s_resourceUsageJsonOptions = new()
+    {
+        DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
+    };
 
     public async Task ZipAndUploadArtifactAsync(string zipFileName, string folderPath, bool maxCompression = false)
     {
@@ -425,6 +486,9 @@ public abstract class JobBase
     {
         processLogs ??= i => i;
 
+        // Identifies the process in the resource usage timeline. Arguments are intentionally excluded as they may contain secrets.
+        string processLabel = logPrefix ?? Path.GetFileName(fileName);
+
         var originalLogsCallback = processLogs;
         processLogs = line =>
         {
@@ -483,6 +547,9 @@ public abstract class JobBase
 
         process.Start();
 
+        long processTrackingId = Interlocked.Increment(ref s_processTrackingId);
+        _activeProcesses[processTrackingId] = processLabel;
+
         try
         {
             process.PriorityClass = priority;
@@ -495,21 +562,28 @@ public abstract class JobBase
             }
         }
 
-        await Task.WhenAll(
-            Task.Run(() => ReadOutputStreamAsync(process.StandardOutput), CancellationToken.None),
-            Task.Run(() => ReadOutputStreamAsync(process.StandardError), CancellationToken.None),
-            Task.Run(async () =>
-            {
-                try
+        try
+        {
+            await Task.WhenAll(
+                Task.Run(() => ReadOutputStreamAsync(process.StandardOutput), CancellationToken.None),
+                Task.Run(() => ReadOutputStreamAsync(process.StandardError), CancellationToken.None),
+                Task.Run(async () =>
                 {
-                    await process.WaitForExitAsync(cts.Token);
-                }
-                catch
-                {
-                    process.Kill(true);
-                    throw;
-                }
-            }, CancellationToken.None));
+                    try
+                    {
+                        await process.WaitForExitAsync(cts.Token);
+                    }
+                    catch
+                    {
+                        process.Kill(true);
+                        throw;
+                    }
+                }, CancellationToken.None));
+        }
+        finally
+        {
+            _activeProcesses.TryRemove(processTrackingId, out _);
+        }
 
         if (checkExitCode && process.ExitCode != 0)
         {
