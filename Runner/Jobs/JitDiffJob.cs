@@ -133,6 +133,44 @@ internal sealed class JitDiffJob : JobBase
         await UploadTextArtifactAsync("JitDiffExamples.json", JsonSerializer.Serialize(examples));
     }
 
+    private static async Task ApplyJitAnalyzePerfPatchAsync(JobBase job, string logPrefix)
+    {
+        // https://github.com/dotnet/jitutils/pull/441
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, "https://api.github.com/repos/dotnet/jitutils/pulls/441");
+            request.Headers.Accept.ParseAdd("application/vnd.github+json");
+            request.Headers.Add("X-GitHub-Api-Version", "2022-11-28");
+            request.Headers.Add("User-Agent", "MihuBot");
+
+            using HttpResponseMessage response = await job.HttpClient.SendAsync(request, job.JobTimeout);
+            response.EnsureSuccessStatusCode();
+
+            using JsonDocument pr = JsonDocument.Parse(await response.Content.ReadAsStringAsync(job.JobTimeout));
+            if (pr.RootElement.GetProperty("state").GetString() != "open")
+            {
+                bool merged = pr.RootElement.GetProperty("merged").GetBoolean();
+                await job.LogAsync($"dotnet/jitutils#441 is {(merged ? "merged" : "closed")}, not applying it");
+                return;
+            }
+        }
+        catch (Exception ex) when (!job.JobTimeout.IsCancellationRequested)
+        {
+            await job.LogAsync($"Failed to query the state of dotnet/jitutils#441, attempting to apply it anyway: {ex.Message}");
+        }
+
+        // Pass an identity explicitly as the global Git config is set up concurrently by the runtime clone.
+        int exitCode = await job.RunProcessAsync("bash",
+            "-c \"git fetch --no-tags origin pull/441/head && git -c user.email=build@build.foo -c user.name=build merge --no-edit FETCH_HEAD\"",
+            logPrefix: logPrefix, workDir: "jitutils", checkExitCode: false);
+
+        if (exitCode != 0)
+        {
+            await job.LogAsync("Failed to apply dotnet/jitutils#441, continuing without it");
+            await job.RunProcessAsync("git", "merge --abort", logPrefix: logPrefix, workDir: "jitutils", checkExitCode: false);
+        }
+    }
+
     public static async Task CloneRuntimeAndSetupToolsAsync(JobBase job)
     {
         Task cloneRuntimeTask = RuntimeHelpers.CloneRuntimeAsync(job);
@@ -149,10 +187,16 @@ internal sealed class JitDiffJob : JobBase
                 return;
             }
 
-            string repo = job.GetArgument("jitutils-repo", "dotnet/jitutils");
-            string branch = job.GetArgument("jitutils-branch", "main");
+            bool customJitutils = job.TryGetArgument("jitutils-repo", out string? repo) | job.TryGetArgument("jitutils-branch", out string? branch);
+            repo ??= "dotnet/jitutils";
+            branch ??= "main";
 
             await job.RunProcessAsync("git", $"clone --no-tags --single-branch -b {branch} --progress https://github.com/{repo}.git jitutils", logPrefix: LogPrefix);
+
+            if (!customJitutils)
+            {
+                await ApplyJitAnalyzePerfPatchAsync(job, LogPrefix);
+            }
 
             if (IsArm)
             {
