@@ -336,7 +336,7 @@ internal sealed class CoreRootGenerationJob : JobBase
 
         try
         {
-            string targets = $"clr+libs -rc {type} -c Release {RuntimeHelpers.LibrariesExtraBuildArgs}";
+            string targets = $"{RuntimeHelpers.ClrAndLibsBuildSubsets} -rc {type} -c Release {RuntimeHelpers.LibrariesExtraBuildArgs}";
 
             if (OperatingSystem.IsWindows())
             {

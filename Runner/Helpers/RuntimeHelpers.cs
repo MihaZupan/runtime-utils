@@ -14,6 +14,15 @@ internal static class RuntimeHelpers
         ? "-p:RunAnalyzers=false -p:ApiCompatValidateAssemblies=false"
         : "/p:RunAnalyzers=false /p:ApiCompatValidateAssemblies=false";
 
+    // The part of the default 'clr' subset that our consumers (corerun-based CoreRoots and the libraries testhost) use:
+    // the runtime, JIT, corerun, crossgen'd CoreLib (keeps benchmark startup/tiering realistic), and the host binaries
+    // the testhost is assembled from. This skips the cross-targeting JITs, SuperPMI, PAL tests, IL tools, NativeAOT,
+    // and the crossgen2/ILC tooling, none of which end up being used. The resulting binaries are identical.
+    public const string ClrBuildSubsets = "clr.runtime+clr.jit+clr.hosts+clr.corelib+clr.nativecorelib+host.native";
+
+    // All of 'libs' is needed: OOB assemblies also land in the runtime output and are part of the frameworks we diff.
+    public const string ClrAndLibsBuildSubsets = $"{ClrBuildSubsets}+libs";
+
     private static Task InstallDependenciesAsync(JobBase job, string logPrefix) =>
         AptHelper.RunWithAptLockAsync(() =>
             job.RunProcessAsync("bash", "-x eng/common/native/install-dependencies.sh linux", logPrefix: logPrefix, workDir: "runtime"));

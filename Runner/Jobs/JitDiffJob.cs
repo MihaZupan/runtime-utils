@@ -257,8 +257,8 @@ internal sealed class JitDiffJob : JobBase
 
         string targets = (rebuildClr, rebuildLibs) switch
         {
-            (true, true) => "clr+libs",
-            (true, false) => "clr",
+            (true, true) => RuntimeHelpers.ClrAndLibsBuildSubsets,
+            (true, false) => RuntimeHelpers.ClrBuildSubsets,
             _ => "libs"
         };
 
