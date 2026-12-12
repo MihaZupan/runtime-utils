@@ -215,6 +215,8 @@ internal sealed class BuildCache
 
         try
         {
+            Directory.CreateDirectory(directory);
+
             await using (Stream content = await _job.HttpClient.GetStreamAsync(url, _job.JobTimeout))
             await using (var gzip = new GZipStream(content, CompressionMode.Decompress))
             {
@@ -257,6 +259,8 @@ internal sealed class BuildCache
 
             await blob.DownloadToAsync(archivePath, new BlobDownloadToOptions { TransferOptions = s_transferOptions }, _job.JobTimeout);
             TimeSpan downloadTime = stopwatch.Elapsed;
+
+            Directory.CreateDirectory(destination);
 
             await using (FileStream fs = File.OpenRead(archivePath))
             await using (Stream stream = compressed ? new ZstandardStream(fs, CompressionMode.Decompress) : fs)
