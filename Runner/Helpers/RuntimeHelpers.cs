@@ -10,9 +10,10 @@ internal static class RuntimeHelpers
         }
     }
 
+    // Skip build work that doesn't affect the produced IL or native code (analyzers, API compat, PDB rewriting, SourceLink, XML docs).
     public static string LibrariesExtraBuildArgs => OperatingSystem.IsLinux()
-        ? "-p:RunAnalyzers=false -p:ApiCompatValidateAssemblies=false"
-        : "/p:RunAnalyzers=false /p:ApiCompatValidateAssemblies=false";
+        ? "-p:RunAnalyzers=false -p:ApiCompatValidateAssemblies=false -p:ILLinkRewritePDBs=false -p:EnableSourceLink=false -p:GenerateDocumentationFile=false"
+        : "/p:RunAnalyzers=false /p:ApiCompatValidateAssemblies=false /p:ILLinkRewritePDBs=false /p:EnableSourceLink=false /p:GenerateDocumentationFile=false";
 
     // The part of the default 'clr' subset that our consumers (corerun-based CoreRoots and the libraries testhost) use:
     // the runtime, JIT, corerun, crossgen'd CoreLib (keeps benchmark startup/tiering realistic), and the host binaries
