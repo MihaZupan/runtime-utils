@@ -417,27 +417,47 @@ internal sealed class JitDiffJob : JobBase
     private async Task<string> CollectFrameworksDiffsAsync(bool skipMain)
     {
         List<ExtraAssemblyDiffFailure> extraAssemblyFailures = new();
+        string[] frameworksCoreRootClones = [];
 
         try
         {
-            await Task.WhenAll(
-                skipMain ? Task.CompletedTask : JitDiffUtils.RunJitDiffOnFrameworksAsync(this, "artifacts-main", "clr-checked-main", DiffsMainDirectory),
-                JitDiffUtils.RunJitDiffOnFrameworksAsync(this, "artifacts-pr", "clr-checked-pr", DiffsPrDirectory));
+            // Frameworks and extra assemblies are diffed concurrently. jit-diff swaps the JIT in place inside the
+            // core_root it's given, so the frameworks diffs run on separate clones. These are created before the
+            // ASP.NET shared framework is added to the core_roots for the extra assemblies, so that the set of
+            // diffed framework assemblies stays the same.
+            (string CoreRoot, string CheckedClr, string OutputFolder)[] frameworkDiffs = skipMain
+                ? [("artifacts-pr", "clr-checked-pr", DiffsPrDirectory)]
+                : [("artifacts-main", "clr-checked-main", DiffsMainDirectory), ("artifacts-pr", "clr-checked-pr", DiffsPrDirectory)];
+
+            frameworksCoreRootClones = frameworkDiffs.Select(d => $"{d.CoreRoot}_frameworks").ToArray();
+
+            for (int i = 0; i < frameworkDiffs.Length; i++)
+            {
+                JitDiffUtils.CreateCoreRootCloneForJitDiff(frameworkDiffs[i].CoreRoot, frameworksCoreRootClones[i]);
+            }
 
             await Task.WhenAll(
                 RuntimeHelpers.CopyAspNetSharedFrameworkToCoreRootAsync(this, "artifacts-main"),
                 RuntimeHelpers.CopyAspNetSharedFrameworkToCoreRootAsync(this, "artifacts-pr"));
 
-            int memoryAvailableGB = GetRemainingSystemMemoryGB();
+            Task frameworksTask = Task.WhenAll(frameworkDiffs.Select((d, i) =>
+                JitDiffUtils.RunJitDiffOnFrameworksAsync(this, frameworksCoreRootClones[i], d.CheckedClr, d.OutputFolder)));
 
-            List<ExtraAssemblyDiffFailure>[] failuresByBranch = await Task.WhenAll(
-                DiffExtraProjectsAsync("artifacts-main", "clr-checked-main", DiffsMainDirectory, memoryAvailableGB),
-                DiffExtraProjectsAsync("artifacts-pr", "clr-checked-pr", DiffsPrDirectory, memoryAvailableGB));
+            Task<List<ExtraAssemblyDiffFailure>[]> extraProjectsTask = Task.WhenAll(
+                DiffExtraProjectsAsync("artifacts-main", "clr-checked-main", DiffsMainDirectory),
+                DiffExtraProjectsAsync("artifacts-pr", "clr-checked-pr", DiffsPrDirectory));
 
-            extraAssemblyFailures.AddRange(failuresByBranch.SelectMany(branchFailures => branchFailures));
+            await Task.WhenAll(frameworksTask, extraProjectsTask);
+
+            extraAssemblyFailures.AddRange(extraProjectsTask.Result.SelectMany(branchFailures => branchFailures));
         }
         finally
         {
+            foreach (string clone in frameworksCoreRootClones)
+            {
+                try { Directory.Delete(clone, recursive: true); } catch { }
+            }
+
             if (TryGetFlag("uploadDasm"))
             {
                 int parallelism = Math.Max(1, Environment.ProcessorCount / 2 - 1);
@@ -463,7 +483,7 @@ internal sealed class JitDiffJob : JobBase
 
         return diffAnalyzeSummary;
 
-        async Task<List<ExtraAssemblyDiffFailure>> DiffExtraProjectsAsync(string coreRootFolder, string checkedClrFolder, string outputFolder, int memoryAvailableGB)
+        async Task<List<ExtraAssemblyDiffFailure>> DiffExtraProjectsAsync(string coreRootFolder, string checkedClrFolder, string outputFolder)
         {
             var failures = new List<ExtraAssemblyDiffFailure>();
 
@@ -497,8 +517,7 @@ internal sealed class JitDiffJob : JobBase
                 return failures;
             }
 
-            int coreRootCopies = Math.Min(Math.Min(Environment.ProcessorCount, memoryAvailableGB * 2), projectDirs.Count);
-            coreRootCopies = Math.Max(coreRootCopies / 2 + 1, 1); // / 2 because we run for main and pr in parallel
+            int coreRootCopies = Math.Min(Environment.ProcessorCount, projectDirs.Count);
             await LogAsync($"Running JIT diffs with parallelism {coreRootCopies}");
 
             var countdown = new CountdownEvent(coreRootCopies);
