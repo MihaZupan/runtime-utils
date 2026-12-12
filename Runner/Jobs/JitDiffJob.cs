@@ -173,6 +173,13 @@ internal sealed class JitDiffJob : JobBase
 
     public static async Task CloneRuntimeAndSetupToolsAsync(JobBase job)
     {
+        // Download the build caches while the runtime is being cloned. Prepared runners usually reuse an existing
+        // baseline build, so they only fetch the caches if the baseline has to be rebuilt (see BuildCache.ApplyAsync).
+        if (!job.UsingPreparedRunner)
+        {
+            job.BuildCache.StartRestore();
+        }
+
         Task cloneRuntimeTask = RuntimeHelpers.CloneRuntimeAsync(job);
 
         Task setupZipAndWgetTask = AptHelper.RunAptGetAsync(job, "install -y zip wget p7zip-full ninja-build", logPrefix: "Setup zip & wget");
@@ -271,7 +278,7 @@ internal sealed class JitDiffJob : JobBase
 
         if (branch == "main")
         {
-            await CMakeCache.TryRestoreAsync(job);
+            await job.BuildCache.ApplyAsync();
         }
 
         if (runPatches)
@@ -295,10 +302,10 @@ internal sealed class JitDiffJob : JobBase
                 await job.RunProcessAsync("cp", $"-r runtime/artifacts/bin/coreclr/linux.{Arch}.Checked/. clr-checked-{branch}", logPrefix: $"{branch} checked");
             }
 
-            // Capture the configure state of a full baseline build before a PR build reconfigures the same directories.
+            // Capture the build caches of a full baseline build before a PR build modifies them.
             if (branch == "main" && buildChecked && rebuildClr && rebuildLibs)
             {
-                await CMakeCache.TrySaveAsync(job);
+                await job.BuildCache.SaveAsync();
             }
 
             if (uploadArtifacts)

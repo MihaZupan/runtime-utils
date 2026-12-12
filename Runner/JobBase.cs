@@ -27,6 +27,10 @@ public abstract class JobBase
     private readonly List<(string, string)> _sharedEnvVars = [];
     private static long s_processTrackingId;
     private readonly ConcurrentDictionary<long, string> _activeProcesses = new();
+    private BuildCache? _buildCache;
+
+    /// <summary>Build state (CMake configure state, native and Roslyn compiler caches) shared between jobs.</summary>
+    internal BuildCache BuildCache => _buildCache ??= new BuildCache(this);
 
     /// <summary>Labels of the processes started through <see cref="RunProcessAsync"/> that are currently running.</summary>
     public string[] GetActiveProcessLabels() => _activeProcesses.Values.ToArray();
