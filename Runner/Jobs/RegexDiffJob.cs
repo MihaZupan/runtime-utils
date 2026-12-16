@@ -243,7 +243,7 @@ internal sealed class RegexDiffJob : JobBase
         const string RegexTestsPath = "src/libraries/System.Text.RegularExpressions/tests/FunctionalTests";
         const string XUnitMethodName = "System.Text.RegularExpressions.Tests.InjectedGenerateAllSourcesTestClass.GenerateAllSourcesAsync";
         await RunProcessAsync("bash", $"dotnet.sh build {RegexTestsPath} /t:Test -c Release /p:XUnitMethodName={XUnitMethodName}",
-            logPrefix: $"Generating sources for {branch}", workDir: "runtime");
+            logPrefix: $"Generating sources for {branch}", workDir: "runtime", envVars: RuntimeHelpers.RuntimeBuildEnvVars);
 
         await RunProcessAsync("git", $"checkout {TestFilePath}", workDir: "runtime");
 

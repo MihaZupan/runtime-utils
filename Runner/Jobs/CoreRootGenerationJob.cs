@@ -340,11 +340,11 @@ internal sealed class CoreRootGenerationJob : JobBase
 
             if (OperatingSystem.IsWindows())
             {
-                await RunProcessAsync("build.cmd", targets, logPrefix: logPrefix, workDir: "runtime");
+                await RunProcessAsync("build.cmd", targets, logPrefix: logPrefix, workDir: "runtime", envVars: RuntimeHelpers.RuntimeBuildEnvVars);
             }
             else
             {
-                await RunProcessAsync("bash", $"build.sh {targets}", logPrefix: logPrefix, workDir: "runtime");
+                await RunProcessAsync("bash", $"build.sh {targets}", logPrefix: logPrefix, workDir: "runtime", envVars: RuntimeHelpers.RuntimeBuildEnvVars);
             }
 
             return true;

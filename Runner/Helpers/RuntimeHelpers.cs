@@ -24,6 +24,11 @@ internal static class RuntimeHelpers
     // All of 'libs' is needed: OOB assemblies also land in the runtime output and are part of the frameworks we diff.
     public const string ClrAndLibsBuildSubsets = $"{ClrBuildSubsets}+libs";
 
+    // The runtime build runs apphosts built against its own SDK (e.g. 'dotnet run --file' tools invoked by CMake).
+    // Arcade doesn't set DOTNET_ROOT, so they'd otherwise resolve the runner's inherited (older) install.
+    // The directory may not exist yet; the build installs the SDK there before launching such tools.
+    public static List<(string, string)> RuntimeBuildEnvVars => DotnetHelpers.GetDotnetRootEnvVars(Path.GetFullPath("runtime/.dotnet"));
+
     private static Task InstallDependenciesAsync(JobBase job, string logPrefix) =>
         AptHelper.RunWithAptLockAsync(() =>
             job.RunProcessAsync("bash", "-x eng/common/native/install-dependencies.sh linux", logPrefix: logPrefix, workDir: "runtime"));

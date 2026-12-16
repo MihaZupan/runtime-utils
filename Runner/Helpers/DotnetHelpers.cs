@@ -81,13 +81,21 @@ internal static class DotnetHelpers
 
         return
         [
-            ("DOTNET_ROOT", installDir),
-            // The arch-specific variable takes precedence over DOTNET_ROOT in the apphost, so it has to
-            // be overridden too - otherwise a stale one in the environment would defeat the pin above.
-            ($"DOTNET_ROOT_{RuntimeInformation.ProcessArchitecture.ToString().ToUpperInvariant()}", installDir),
+            .. GetDotnetRootEnvVars(installDir),
             ("PATH", string.IsNullOrEmpty(path) ? installDir : $"{installDir}{separator}{path}"),
         ];
     }
+
+    /// <summary>
+    /// Points apphosts launched by child processes at <paramref name="installDir"/> instead of an inherited DOTNET_ROOT.
+    /// </summary>
+    public static List<(string, string)> GetDotnetRootEnvVars(string installDir) =>
+    [
+        ("DOTNET_ROOT", installDir),
+        // The arch-specific variable takes precedence over DOTNET_ROOT in the apphost, so it has to
+        // be overridden too - otherwise a stale one in the environment would defeat the pin above.
+        ($"DOTNET_ROOT_{RuntimeInformation.ProcessArchitecture.ToString().ToUpperInvariant()}", installDir),
+    ];
 
     public static async Task<string> GetInstalledDotnetSdkVersionAsync(JobBase job, string? installDir = null)
     {

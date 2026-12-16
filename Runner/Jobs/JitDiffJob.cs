@@ -271,7 +271,7 @@ internal sealed class JitDiffJob : JobBase
 
         if (branch == "pr" && ForceRebuildAll())
         {
-            await job.RunProcessAsync("bash", "build.sh -clean", logPrefix: $"{branch} clean", workDir: "runtime");
+            await job.RunProcessAsync("bash", "build.sh -clean", logPrefix: $"{branch} clean", workDir: "runtime", envVars: RuntimeHelpers.RuntimeBuildEnvVars);
         }
 
         bool runPatches = !job.TryGetFlag("skipRuntimePatches");
@@ -288,7 +288,7 @@ internal sealed class JitDiffJob : JobBase
 
         try
         {
-            await job.RunProcessAsync("bash", $"build.sh {targets} -c Release {RuntimeHelpers.LibrariesExtraBuildArgs}", logPrefix: $"{branch} release", workDir: "runtime");
+            await job.RunProcessAsync("bash", $"build.sh {targets} -c Release {RuntimeHelpers.LibrariesExtraBuildArgs}", logPrefix: $"{branch} release", workDir: "runtime", envVars: RuntimeHelpers.RuntimeBuildEnvVars);
 
             Task copyReleaseBitsTask = RuntimeHelpers.CopyReleaseArtifactsAsync(job, $"{branch} release", $"artifacts-{branch}");
 
@@ -296,7 +296,7 @@ internal sealed class JitDiffJob : JobBase
             {
                 if (rebuildClr)
                 {
-                    await job.RunProcessAsync("bash", "build.sh clr.jit -c Checked", logPrefix: $"{branch} checked", workDir: "runtime");
+                    await job.RunProcessAsync("bash", "build.sh clr.jit -c Checked", logPrefix: $"{branch} checked", workDir: "runtime", envVars: RuntimeHelpers.RuntimeBuildEnvVars);
                 }
 
                 await job.RunProcessAsync("cp", $"-r runtime/artifacts/bin/coreclr/linux.{Arch}.Checked/. clr-checked-{branch}", logPrefix: $"{branch} checked");

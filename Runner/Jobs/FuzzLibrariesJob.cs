@@ -75,7 +75,7 @@ internal sealed partial class FuzzLibrariesJob : JobBase
                 content => content.Replace("win-x64", "win-arm64", StringComparison.Ordinal));
         }
 
-        await RunProcessAsync(BuildRuntimeBat, string.Empty);
+        await RunProcessAsync(BuildRuntimeBat, string.Empty, envVars: RuntimeHelpers.RuntimeBuildEnvVars);
 
         await DotnetHelpers.KillRemainingDotnetProcessesAsync(this);
 
